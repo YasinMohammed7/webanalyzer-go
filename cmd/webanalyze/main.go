@@ -32,6 +32,7 @@ var (
 	silent          bool
 	redirect        bool
 	browser         bool
+	browserWorkers  int
 )
 
 func init() {
@@ -46,6 +47,7 @@ func init() {
 	flag.BoolVar(&silent, "silent", false, "avoid printing header")
 	flag.BoolVar(&redirect, "redirect", true, "follow http redirects")
 	flag.BoolVar(&browser, "browser", true, "enable browser automation")
+	flag.IntVar(&browserWorkers, "browser-workers", 0, "maximum concurrent browser tabs (0 = use host worker count)")
 }
 
 func main() {
@@ -61,6 +63,10 @@ func main() {
 
 	flag.Parse()
 
+	if workers < 0 {
+		log.Fatal("-worker must be 0 or greater")
+	}
+
 	if workers == 0 {
 
 		if browser {
@@ -69,6 +75,13 @@ func main() {
 			workers = runtime.NumCPU() * 2
 		}
 
+	}
+
+	if browserWorkers < 0 {
+		log.Fatal("-browser-workers must be 0 or greater")
+	}
+	if browserWorkers == 0 {
+		browserWorkers = workers
 	}
 
 	if !update && host == "" && hosts == "" {
@@ -162,11 +175,11 @@ func main() {
 	}
 
 	if browser {
+		wa.SetBrowserWorkers(browserWorkers)
 
 		if err := wa.EnableBrowser(); err != nil {
 			log.Fatalf("failed to initialize browser: %v", err)
 		}
-
 		defer wa.CloseBrowser()
 	}
 

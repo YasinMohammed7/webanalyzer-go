@@ -88,6 +88,7 @@ type WebAnalyzer struct {
 	appsIndex     AppsIndex
 	seenFinalURLs map[string]struct{}
 	seenMutex     sync.Mutex
+	browserSlots  chan struct{}
 
 	jsPaths       []string
 	domSelectors  []string
@@ -105,6 +106,28 @@ type JSResult struct {
 
 type Dependent struct {
 	Name string
+}
+
+type fetchedPage struct {
+	finalURL      string
+	links         []string
+	html          string
+	headers       http.Header
+	pageText      string
+	robotsText    string
+	scriptSources []string
+	certIssuer    string
+	metaTags      map[string][]string
+	cookiesMap    map[string]string
+	dnsResults    DNSResult
+}
+
+type browserEvidence struct {
+	jsResults       map[string]JSResult
+	domResults      map[string][]elementData
+	xhrURLs         []string
+	cssCollector    *CSSCollector
+	scriptCollector *ScriptCollector
 }
 
 func (m *Match) updateVersion(version string, confidence int) {
@@ -148,6 +171,18 @@ func (m *Match) addDetection(
 
 var errDuplicateFinalURL = errors.New("duplicate final URL")
 
+func scanTimer(host, stage string) func(error) {
+	start := time.Now()
+	return func(err error) {
+		elapsed := time.Since(start).Round(time.Microsecond)
+		if err != nil {
+			log.Printf("[%s] Host: %s | Time: %s | Error: %v", stage, host, elapsed, err)
+			return
+		}
+		log.Printf("[%s] Host: %s | Time: %s", stage, host, elapsed)
+	}
+}
+
 // NewWebAnalyzer initializes webanalyzer by passing a reader of the
 // app definition and an schedulerChan, which allows the scanner to
 // add scan jobs on its own
@@ -185,6 +220,12 @@ func (wa *WebAnalyzer) EnableBrowser() error {
 	wa.browser = browser
 	return nil
 
+}
+
+func (wa *WebAnalyzer) SetBrowserWorkers(limit int) {
+	if limit > 0 {
+		wa.browserSlots = make(chan struct{}, limit)
+	}
 }
 
 func (wa *WebAnalyzer) CloseBrowser() {
@@ -242,9 +283,11 @@ func (wa *WebAnalyzer) Process(job *Job) (Result, []string) {
 	job.URL = u.String()
 
 	// measure time
+	finishScan := scanTimer(job.URL, "SCAN TOTAL")
 	t0 := time.Now()
 	result, links, finalURL, err := wa.process(job, wa.appDefs)
 	t1 := time.Now()
+	finishScan(err)
 
 	resultCount := len(result)
 
@@ -316,33 +359,62 @@ func fetchHost(urlStr string, client *http.Client, followRedirect bool) (*http.R
 }
 
 func fetchDNS(domain string) DNSResult {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	resolver := net.DefaultResolver
+	var wg sync.WaitGroup
+	var mx, ns, txt []string
+
+	wg.Go(func() {
+		finish := scanTimer(domain, "DNS MX")
+		records, err := resolver.LookupMX(ctx, domain)
+		finish(err)
+		if err != nil {
+			return
+		}
+
+		for _, record := range records {
+			mx = append(mx, strings.TrimSuffix(record.Host, "."))
+		}
+	})
+
+	wg.Go(func() {
+		finish := scanTimer(domain, "DNS NS")
+		records, err := resolver.LookupNS(ctx, domain)
+		finish(err)
+		if err != nil {
+			return
+		}
+
+		for _, record := range records {
+			ns = append(ns, strings.TrimSuffix(record.Host, "."))
+		}
+	})
+
+	wg.Go(func() {
+		finish := scanTimer(domain, "DNS TXT")
+		records, err := resolver.LookupTXT(ctx, domain)
+		finish(err)
+		if err != nil {
+			return
+		}
+
+		txt = records
+	})
+
+	wg.Wait()
+
 	result := make(DNSResult)
-
-	if mxRecords, err := net.LookupMX(domain); err == nil {
-		for _, mx := range mxRecords {
-			result["MX"] = append(
-				result["MX"],
-				strings.TrimSuffix(mx.Host, "."),
-			)
-		}
+	if len(mx) > 0 {
+		result["MX"] = mx
 	}
-
-	if nsRecords, err := net.LookupNS(domain); err == nil {
-		for _, ns := range nsRecords {
-			result["NS"] = append(
-				result["NS"],
-				strings.TrimSuffix(ns.Host, "."),
-			)
-		}
+	if len(ns) > 0 {
+		result["NS"] = ns
 	}
-
-	if txtRecords, err := net.LookupTXT(domain); err == nil {
-		result["TXT"] = append(
-			result["TXT"],
-			txtRecords...,
-		)
+	if len(txt) > 0 {
+		result["TXT"] = txt
 	}
-
 	return result
 }
 
@@ -988,11 +1060,7 @@ func applyExclusions(apps []Match) ([]Match, int) {
 	return apps, excludedCount
 }
 
-// do http request and analyze response
-func (wa *WebAnalyzer) process(job *Job, appDefs AppsDefinition) ([]Match, []string, string, error) {
-	var apps = make([]Match, 0)
-	var err error
-
+func (wa *WebAnalyzer) fetchStage(job *Job) (fetchedPage, error) {
 	var cookies []*http.Cookie
 	var cookiesMap = make(map[string]string)
 	var body []byte
@@ -1004,7 +1072,7 @@ func (wa *WebAnalyzer) process(job *Job, appDefs AppsDefinition) ([]Match, []str
 
 	baseURL, err := url.Parse(job.URL)
 	if err != nil {
-		return nil, links, "", fmt.Errorf("invalid URL %q: %w", job.URL, err)
+		return fetchedPage{}, fmt.Errorf("invalid URL %q: %w", job.URL, err)
 	}
 
 	// get response from host if allowed
@@ -1013,10 +1081,12 @@ func (wa *WebAnalyzer) process(job *Job, appDefs AppsDefinition) ([]Match, []str
 		headers = job.Headers
 		cookies = job.Cookies
 	} else {
+		finishHeaders := scanTimer(job.URL, "HTTP HEADERS")
 		resp, err := fetchHost(job.URL, wa.client, job.followRedirect)
+		finishHeaders(err)
 
 		if err != nil {
-			return nil, links, "", fmt.Errorf("Failed to retrieve: %w", err)
+			return fetchedPage{}, fmt.Errorf("failed to retrieve: %w", err)
 		}
 
 		defer resp.Body.Close()
@@ -1028,7 +1098,7 @@ func (wa *WebAnalyzer) process(job *Job, appDefs AppsDefinition) ([]Match, []str
 
 		if _, seen := wa.seenFinalURLs[finalURL]; seen {
 			wa.seenMutex.Unlock()
-			return nil, links, finalURL, errDuplicateFinalURL
+			return fetchedPage{finalURL: finalURL}, errDuplicateFinalURL
 		}
 
 		wa.seenFinalURLs[finalURL] = struct{}{}
@@ -1038,9 +1108,11 @@ func (wa *WebAnalyzer) process(job *Job, appDefs AppsDefinition) ([]Match, []str
 			certIssuer = resp.TLS.PeerCertificates[0].Issuer.String()
 		}
 
+		finishBody := scanTimer(job.URL, "HTTP BODY")
 		body, err = io.ReadAll(resp.Body)
+		finishBody(err)
 		if err != nil {
-			return nil, links, "", fmt.Errorf("failed to read response body: %w", err)
+			return fetchedPage{}, fmt.Errorf("failed to read response body: %w", err)
 		}
 
 		headers = resp.Header
@@ -1052,11 +1124,14 @@ func (wa *WebAnalyzer) process(job *Job, appDefs AppsDefinition) ([]Match, []str
 		cookiesMap[c.Name] = c.Value
 	}
 
+	finishParse := scanTimer(job.URL, "HTML PARSE")
 	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
+	finishParse(err)
 	if err != nil {
-		return nil, links, "", err
+		return fetchedPage{}, err
 	}
 
+	finishExtract := scanTimer(job.URL, "HTML EXTRACT")
 	links = parseLinks(doc, baseURL, job.SearchSubdomain)
 
 	textDoc := doc.Selection.Clone()
@@ -1092,13 +1167,36 @@ func (wa *WebAnalyzer) process(job *Job, appDefs AppsDefinition) ([]Match, []str
 	})
 
 	html := string(body)
+	finishExtract(nil)
 
 	dnsDomain := domainutil.Domain(baseURL.String())
+	finishDNS := scanTimer(job.URL, "DNS TOTAL")
 	dnsResults := fetchDNS(dnsDomain)
+	finishDNS(nil)
 
 	if !job.forceNotDownload {
+		finishRobots := scanTimer(job.URL, "ROBOTS")
 		robotsText = fetchRobots(baseURL, wa.client, job.followRedirect)
+		finishRobots(nil)
 	}
+
+	return fetchedPage{
+		finalURL:      finalURL,
+		links:         links,
+		html:          html,
+		headers:       headers,
+		pageText:      pageText,
+		robotsText:    robotsText,
+		scriptSources: scriptSources,
+		certIssuer:    certIssuer,
+		metaTags:      metaTags,
+		cookiesMap:    cookiesMap,
+		dnsResults:    dnsResults,
+	}, nil
+}
+
+func (wa *WebAnalyzer) collectBrowserStage(job *Job, finalURL string) browserEvidence {
+	var err error
 
 	jsResults := make(map[string]JSResult)
 	domResults := make(map[string][]elementData)
@@ -1106,170 +1204,214 @@ func (wa *WebAnalyzer) process(job *Job, appDefs AppsDefinition) ([]Match, []str
 	var cssCollector *CSSCollector
 	var scriptCollector *ScriptCollector
 
-	if wa.browser != nil && !job.forceNotDownload {
+	if wa.browser == nil || job.forceNotDownload {
+		return browserEvidence{}
+	}
 
-		browserCtx, browserCancel := wa.browser.NewTab()
-		defer browserCancel()
+	if slots := wa.browserSlots; slots != nil {
+		finishQueue := scanTimer(job.URL, "BROWSER QUEUE")
+		slots <- struct{}{}
+		defer func() { <-slots }()
+		finishQueue(nil)
+	}
 
-		// Hard limit for ALL browser work on this page.
-		browserCtx, timeoutCancel := context.WithTimeout(
-			browserCtx,
-			browserTimeout,
+	finishBrowser := scanTimer(job.URL, "BROWSER TOTAL")
+	browserCtx, browserCancel := wa.browser.NewTab()
+	defer func() {
+		finishClose := scanTimer(job.URL, "BROWSER TAB CLOSE")
+		browserCancel()
+		finishClose(nil)
+	}()
+
+	// Hard limit for ALL browser work on this page.
+	browserCtx, timeoutCancel := context.WithTimeout(
+		browserCtx,
+		browserTimeout,
+	)
+	defer timeoutCancel()
+
+	pageURL := finalURL
+	if pageURL == "" {
+		pageURL = job.URL
+	}
+
+	finishSetup := scanTimer(job.URL, "BROWSER SETUP")
+	// Register listener before navigation.
+	xhrCollector := wa.browser.CollectXHR(browserCtx)
+
+	cssCollector = wa.browser.CollectCSS(browserCtx, wa.cssRegexes)
+
+	scriptCollector, err = wa.browser.CollectScripts(browserCtx, wa.scriptRegexes)
+
+	if err != nil {
+		fmt.Printf(
+			"BROWSER SCRIPT COLLECTOR ERROR %s: %v\n",
+			pageURL,
+			err,
 		)
-		defer timeoutCancel()
+	}
 
-		pageURL := finalURL
-		if pageURL == "" {
-			pageURL = job.URL
-		}
+	var setupErr error
 
-		// Register listener before navigation.
-		xhrCollector := wa.browser.CollectXHR(browserCtx)
-
-		cssCollector = wa.browser.CollectCSS(browserCtx, wa.cssRegexes)
-
-		scriptCollector, err = wa.browser.CollectScripts(browserCtx, wa.scriptRegexes)
-
-		if err != nil {
-			fmt.Printf(
-				"BROWSER SCRIPT COLLECTOR ERROR %s: %v\n",
-				pageURL,
-				err,
-			)
-		}
-
-		var setupErr error
-
-		// Enable Network domain.
+	// Enable Network domain.
+	if _, err := chromedp.Call(
+		browserCtx,
+		network.Enable,
+		network.EnableParams{},
+	); err != nil {
+		setupErr = fmt.Errorf(
+			"enable network: %w",
+			err,
+		)
+	}
+	// Enable DOM.
+	if setupErr == nil {
 		if _, err := chromedp.Call(
 			browserCtx,
-			network.Enable,
-			network.EnableParams{},
+			dom.Enable,
+			dom.EnableParams{},
 		); err != nil {
 			setupErr = fmt.Errorf(
-				"enable network: %w",
+				"enable DOM: %w",
 				err,
 			)
 		}
-		// Enable DOM.
-		if setupErr == nil {
-			if _, err := chromedp.Call(
-				browserCtx,
-				dom.Enable,
-				dom.EnableParams{},
-			); err != nil {
-				setupErr = fmt.Errorf(
-					"enable DOM: %w",
-					err,
-				)
-			}
-		}
+	}
 
-		// Enable CSS.
-		if setupErr == nil {
-			if _, err := chromedp.Call(
-				browserCtx,
-				css.Enable,
-				cdp.Empty{},
-			); err != nil {
-				setupErr = fmt.Errorf(
-					"enable CSS: %w",
-					err,
-				)
-			}
-		}
-
-		// Enable Debugger.
-		if setupErr == nil {
-			if _, err := chromedp.Call(
-				browserCtx,
-				debugger.Enable,
-				debugger.EnableParams{},
-			); err != nil {
-				setupErr = fmt.Errorf(
-					"enable Debugger: %w",
-					err,
-				)
-			}
-		}
-
-		if setupErr != nil {
-
-			fmt.Printf(
-				"BROWSER SETUP ERROR %s: %v\n",
-				pageURL,
-				setupErr,
+	// Enable CSS.
+	if setupErr == nil {
+		if _, err := chromedp.Call(
+			browserCtx,
+			css.Enable,
+			cdp.Empty{},
+		); err != nil {
+			setupErr = fmt.Errorf(
+				"enable CSS: %w",
+				err,
 			)
-		} else {
-
-			// Navigate.
-
-			if err := chromedp.Do(
-				browserCtx,
-				chromedp.Navigate(pageURL),
-				chromedp.WaitReady(
-					chromedp.CSS("body"),
-				),
-			); err != nil {
-				fmt.Printf(
-					"BROWSER NAVIGATION ERROR %s: %v\n",
-					pageURL,
-					err,
-				)
-
-			} else {
-
-				results, jsErr := wa.collectJSResults(
-					browserCtx,
-				)
-
-				if jsErr != nil {
-					fmt.Printf(
-						"BROWSER JS ERROR %s: %v\n",
-						pageURL,
-						jsErr,
-					)
-				} else {
-					jsResults = results
-				}
-
-				dRes, domErr := wa.CollectDOMResults(browserCtx)
-				if domErr != nil {
-					fmt.Printf("BROWSER DOM ERROR %s: %v\n", pageURL, domErr)
-				} else {
-					domResults = dRes
-				}
-
-				// Stop accepting new CSS and finish
-
-				// everything already queued.
-				cssCollector.Stop()
-				if cssErr := cssCollector.Wait(
-					browserCtx,
-				); cssErr != nil {
-					fmt.Printf(
-						"BROWSER CSS ERROR %s: %v\n",
-						pageURL,
-						cssErr,
-					)
-				}
-
-				scriptCollector.Stop()
-
-				if err := scriptCollector.Wait(browserCtx); err != nil {
-
-					fmt.Printf(
-						"BROWSER SCRIPT ERROR %s: %v\n",
-						pageURL,
-						err,
-					)
-
-				}
-
-				xhrURLs = xhrCollector.URLs()
-			}
 		}
 	}
+
+	// Enable Debugger.
+	if setupErr == nil {
+		if _, err := chromedp.Call(
+			browserCtx,
+			debugger.Enable,
+			debugger.EnableParams{},
+		); err != nil {
+			setupErr = fmt.Errorf(
+				"enable Debugger: %w",
+				err,
+			)
+		}
+	}
+
+	finishSetup(errors.Join(setupErr, err))
+	browserErr := errors.Join(setupErr, err)
+	if setupErr != nil {
+
+		fmt.Printf(
+			"BROWSER SETUP ERROR %s: %v\n",
+			pageURL,
+			setupErr,
+		)
+	} else {
+
+		// Navigate.
+
+		navigateCtx, navigateCancel := context.WithTimeout(browserCtx, 12*time.Second)
+
+		finishNavigate := scanTimer(job.URL, "BROWSER NAVIGATE")
+		navErr := chromedp.Do(
+			navigateCtx,
+			chromedp.Navigate(pageURL),
+			chromedp.WaitReady(chromedp.CSS("body")),
+		)
+		navigateCancel()
+		finishNavigate(navErr)
+
+		browserErr = errors.Join(browserErr, navErr)
+
+		if navErr != nil {
+			fmt.Printf(
+				"BROWSER NAVIGATION ERROR %s: %v\n",
+				pageURL,
+				navErr,
+			)
+
+		} else {
+
+			finishJS := scanTimer(job.URL, "BROWSER JS")
+			results, jsErr := wa.collectJSResults(browserCtx)
+			finishJS(jsErr)
+
+			jsResults = results
+			browserErr = errors.Join(browserErr, jsErr)
+
+			if jsErr != nil {
+				fmt.Printf("BROWSER JS ERROR %s: %v\n", pageURL, jsErr)
+			}
+
+			finishDOM := scanTimer(job.URL, "BROWSER DOM")
+			dRes, domErr := wa.CollectDOMResults(browserCtx)
+			finishDOM(domErr)
+
+			domResults = dRes
+			browserErr = errors.Join(browserErr, domErr)
+
+			if domErr != nil {
+				fmt.Printf("BROWSER DOM ERROR %s: %v\n", pageURL, domErr)
+			}
+
+			// Stop accepting new CSS and finish
+
+			// everything already queued.
+			finishCSS := scanTimer(job.URL, "BROWSER CSS DRAIN")
+			cssCollector.Stop()
+			cssErr := cssCollector.Wait(browserCtx)
+			finishCSS(cssErr)
+			browserErr = errors.Join(browserErr, cssErr)
+			if cssErr != nil {
+				fmt.Printf(
+					"BROWSER CSS ERROR %s: %v\n",
+					pageURL,
+					cssErr,
+				)
+			}
+
+			finishScripts := scanTimer(job.URL, "BROWSER SCRIPTS DRAIN")
+			scriptCollector.Stop()
+			scriptErr := scriptCollector.Wait(browserCtx)
+			finishScripts(scriptErr)
+			browserErr = errors.Join(browserErr, scriptErr)
+			if scriptErr != nil {
+
+				fmt.Printf(
+					"BROWSER SCRIPT ERROR %s: %v\n",
+					pageURL,
+					scriptErr,
+				)
+
+			}
+
+			finishXHR := scanTimer(job.URL, "BROWSER XHR SNAPSHOT")
+			xhrURLs = xhrCollector.URLs()
+			finishXHR(nil)
+		}
+	}
+	finishBrowser(browserErr)
+
+	return browserEvidence{
+		jsResults:       jsResults,
+		domResults:      domResults,
+		xhrURLs:         xhrURLs,
+		cssCollector:    cssCollector,
+		scriptCollector: scriptCollector,
+	}
+}
+
+func (wa *WebAnalyzer) detectPage(job *Job, appDefs AppsDefinition, page fetchedPage, browser browserEvidence) []Match {
+	var apps = make([]Match, 0)
 
 	queue := []string{}
 
@@ -1294,10 +1436,10 @@ func (wa *WebAnalyzer) process(job *Job, appDefs AppsDefinition) ([]Match, []str
 
 		findings := wa.detectApp(
 			appname, app,
-			html, headers, finalURL, pageText, robotsText,
-			scriptSources, certIssuer, metaTags, cookiesMap,
-			dnsResults, xhrURLs, jsResults,
-			cssCollector, scriptCollector, domResults,
+			page.html, page.headers, page.finalURL, page.pageText, page.robotsText,
+			page.scriptSources, page.certIssuer, page.metaTags, page.cookiesMap,
+			page.dnsResults, browser.xhrURLs, browser.jsResults,
+			browser.cssCollector, browser.scriptCollector, browser.domResults,
 		)
 
 		if findings.Confidence <= 0 {
@@ -1487,10 +1629,10 @@ func (wa *WebAnalyzer) process(job *Job, appDefs AppsDefinition) ([]Match, []str
 		// Run fingerprint checks.
 		findings := wa.detectApp(
 			appname, app,
-			html, headers, finalURL, pageText, robotsText,
-			scriptSources, certIssuer, metaTags, cookiesMap,
-			dnsResults, xhrURLs, jsResults,
-			cssCollector, scriptCollector, domResults,
+			page.html, page.headers, page.finalURL, page.pageText, page.robotsText,
+			page.scriptSources, page.certIssuer, page.metaTags, page.cookiesMap,
+			page.dnsResults, browser.xhrURLs, browser.jsResults,
+			browser.cssCollector, browser.scriptCollector, browser.domResults,
 		)
 
 		if findings.Confidence <= 0 {
@@ -1539,9 +1681,12 @@ func (wa *WebAnalyzer) process(job *Job, appDefs AppsDefinition) ([]Match, []str
 
 	evaluatedCount := len(detectedTechnologies) + len(notDetected)
 	detectedCount := len(apps)
+	finishExclusions := scanTimer(job.URL, "DETECTION EXCLUSIONS")
 	apps, excludedCount := applyExclusions(apps)
+	finishExclusions(nil)
 	log.Printf(
-		"[DETECTION] Total time: %s | Detected: %d | Excluded: %d | Removed dependents: %d | Not detected: %d | Total evaluated: %d | Skipped: %d",
+		"[DETECTION] Host: %s | Total time: %s | Detected: %d | Excluded: %d | Removed dependents: %d | Not detected: %d | Total evaluated: %d | Skipped: %d",
+		job.URL,
 		time.Since(detectionStart),
 		len(apps),
 		excludedCount,
@@ -1551,7 +1696,23 @@ func (wa *WebAnalyzer) process(job *Job, appDefs AppsDefinition) ([]Match, []str
 		len(appDefs)-evaluatedCount,
 	)
 
-	return apps, links, finalURL, nil
+	return apps
+}
+
+// do http request and analyze response
+func (wa *WebAnalyzer) process(
+	job *Job,
+	appDefs AppsDefinition,
+) ([]Match, []string, string, error) {
+	page, err := wa.fetchStage(job)
+	if err != nil {
+		return nil, page.links, page.finalURL, err
+	}
+
+	browser := wa.collectBrowserStage(job, page.finalURL)
+	apps := wa.detectPage(job, appDefs, page, browser)
+
+	return apps, page.links, page.finalURL, nil
 }
 
 func (wa *WebAnalyzer) collectJSResults(
