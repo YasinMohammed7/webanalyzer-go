@@ -89,7 +89,8 @@ type WebAnalyzer struct {
 	seenFinalURLs map[string]struct{}
 	seenMutex     sync.Mutex
 	browserSlots  chan struct{}
-	robotsCache   sync.Map // robotsCacheKey → *robotsCacheEntry
+	robotsCache   sync.Map
+	dnsCache      sync.Map
 
 	jsPaths       []string
 	domSelectors  []string
@@ -446,6 +447,17 @@ func fetchDNS(domain string) DNSResult {
 		result["TXT"] = txt
 	}
 	return result
+}
+
+func (wa *WebAnalyzer) fetchDNSCached(domain string) DNSResult {
+	key := strings.ToLower(domain)
+
+	lookup := sync.OnceValue(func() DNSResult {
+		return fetchDNS(domain)
+	})
+
+	cached, _ := wa.dnsCache.LoadOrStore(key, lookup)
+	return cached.(func() DNSResult)()
 }
 
 func unique(strSlice []string) []string {
@@ -1285,7 +1297,7 @@ func (wa *WebAnalyzer) fetchStage(job *Job) (fetchedPage, error) {
 
 	dnsDomain := domainutil.Domain(baseURL.String())
 	finishDNS := scanTimer(job.URL, "DNS TOTAL")
-	dnsResults := fetchDNS(dnsDomain)
+	dnsResults := wa.fetchDNSCached(dnsDomain)
 	finishDNS(nil)
 
 	if !job.forceNotDownload {
