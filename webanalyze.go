@@ -89,6 +89,7 @@ type WebAnalyzer struct {
 	seenFinalURLs map[string]struct{}
 	seenMutex     sync.Mutex
 	browserSlots  chan struct{}
+	robotsCache   sync.Map // robotsCacheKey → *robotsCacheEntry
 
 	jsPaths       []string
 	domSelectors  []string
@@ -128,6 +129,35 @@ type browserEvidence struct {
 	xhrURLs         []string
 	cssCollector    *CSSCollector
 	scriptCollector *ScriptCollector
+}
+
+type pageOutcome struct {
+	result Result
+	links  []string
+}
+
+type pageTask struct {
+	job   *Job
+	reply chan pageOutcome
+}
+
+type browserJob struct {
+	pageTask
+	page       fetchedPage
+	startedAt  time.Time
+	queuedAt   time.Time
+	finishScan func(error)
+}
+
+type robotsCacheKey struct {
+	scheme         string
+	host           string
+	followRedirect bool
+}
+
+type robotsCacheEntry struct {
+	once sync.Once
+	text string
 }
 
 func (m *Match) updateVersion(version string, confidence int) {
@@ -443,6 +473,8 @@ func resolveLink(base *url.URL, val string, searchSubdomain bool) string {
 	}
 
 	urlResolved := base.ResolveReference(u)
+	urlResolved.Fragment = ""
+	urlResolved.RawFragment = ""
 
 	if !searchSubdomain && urlResolved.Hostname() != base.Hostname() {
 		return ""
@@ -495,6 +527,68 @@ func isSubdomain(base, u *url.URL) bool {
 }
 
 func (wa *WebAnalyzer) crawlBFS(job *Job) []Result {
+	return crawlWithScanner(job, wa.Process)
+}
+
+func crawlConcurrent(
+	root *Job,
+	pageTasks chan<- pageTask,
+	results chan<- Result,
+) {
+	queue := []string{root.URL}
+	seen := map[string]bool{root.URL: true}
+	replies := make(chan pageOutcome)
+
+	inFlight := 0
+	completed := 0
+
+	for len(queue) > 0 || inFlight > 0 {
+		var submit chan<- pageTask
+		var next pageTask
+
+		// Reserve room for outstanding results when a page limit is set.
+		if len(queue) > 0 && (root.Crawl < 0 || completed+inFlight < root.Crawl) {
+			submit = pageTasks
+			next = pageTask{
+				job:   NewOnlineJob(queue[0], "", nil, 0, false, root.followRedirect),
+				reply: replies,
+			}
+		}
+
+		if submit == nil && inFlight == 0 {
+			return
+		}
+
+		select {
+		case submit <- next:
+			queue[0] = ""
+			queue = queue[1:]
+			inFlight++
+
+		case outcome := <-replies:
+			inFlight--
+			if errors.Is(outcome.result.Error, errDuplicateFinalURL) {
+				continue
+			}
+
+			completed++
+			results <- outcome.result
+
+			if outcome.result.Error != nil {
+				continue
+			}
+
+			for _, link := range outcome.links {
+				if !seen[link] {
+					seen[link] = true
+					queue = append(queue, link)
+				}
+			}
+		}
+	}
+}
+
+func crawlWithScanner(job *Job, scanPage func(*Job) (Result, []string)) []Result {
 	queue := []string{job.URL}
 
 	seen := map[string]bool{
@@ -516,7 +610,7 @@ func (wa *WebAnalyzer) crawlBFS(job *Job) []Result {
 			job.followRedirect,
 		)
 
-		result, links := wa.Process(pageJob)
+		result, links := scanPage(pageJob)
 
 		if errors.Is(result.Error, errDuplicateFinalURL) {
 			continue
@@ -581,6 +675,26 @@ func fetchRobots(
 	}
 
 	return string(body)
+}
+
+func (wa *WebAnalyzer) fetchRobotsCached(
+	baseURL *url.URL,
+	followRedirect bool,
+) string {
+	key := robotsCacheKey{
+		scheme:         baseURL.Scheme,
+		host:           strings.ToLower(baseURL.Host),
+		followRedirect: followRedirect,
+	}
+
+	value, _ := wa.robotsCache.LoadOrStore(key, &robotsCacheEntry{})
+	entry := value.(*robotsCacheEntry)
+
+	entry.once.Do(func() {
+		entry.text = fetchRobots(baseURL, wa.client, followRedirect)
+	})
+
+	return entry.text
 }
 
 func (wa *WebAnalyzer) detectApp(
@@ -1176,7 +1290,7 @@ func (wa *WebAnalyzer) fetchStage(job *Job) (fetchedPage, error) {
 
 	if !job.forceNotDownload {
 		finishRobots := scanTimer(job.URL, "ROBOTS")
-		robotsText = fetchRobots(baseURL, wa.client, job.followRedirect)
+		robotsText = wa.fetchRobotsCached(baseURL, job.followRedirect)
 		finishRobots(nil)
 	}
 
@@ -1697,6 +1811,125 @@ func (wa *WebAnalyzer) detectPage(job *Job, appDefs AppsDefinition, page fetched
 	)
 
 	return apps
+}
+
+// ScanHosts processes hosts without crawling. The caller closes hosts and
+// keeps reading results until ScanHosts returns. Both worker counts must be positive.
+func (wa *WebAnalyzer) ScanHosts(
+	hosts <-chan string,
+	results chan<- Result,
+	fetchWorkers, browserWorkers int,
+	crawlCount int,
+	redirect bool,
+) {
+
+	// Allow one waiting page per browser worker as a starting point.
+	browserJobs := make(chan browserJob, browserWorkers)
+	pageTasks := make(chan pageTask)
+
+	emit := func(task browserJob, apps []Match, err error) {
+		duration := time.Since(task.startedAt)
+		task.finishScan(err)
+
+		result := Result{
+			Host:              task.job.URL,
+			FinalURL:          task.page.finalURL,
+			Technologies:      apps,
+			TechnologiesCount: len(apps),
+			Duration:          duration,
+			Seconds:           duration.Seconds(),
+			Error:             err,
+		}
+
+		if task.reply != nil {
+			task.reply <- pageOutcome{
+				result: result,
+				links:  task.page.links,
+			}
+			return
+		}
+
+		results <- result
+	}
+
+	var browserWG sync.WaitGroup
+	for range browserWorkers {
+		browserWG.Go(func() {
+			for task := range browserJobs {
+				log.Printf("[BROWSER HANDOFF] Host: %s | Time: %s", task.job.URL, time.Since(task.queuedAt).Round(time.Microsecond))
+
+				browser := wa.collectBrowserStage(task.job, task.page.finalURL)
+				apps := wa.detectPage(task.job, wa.appDefs, task.page, browser)
+				emit(task, apps, nil)
+			}
+		})
+	}
+
+	var fetchWG sync.WaitGroup
+
+	for range fetchWorkers {
+		fetchWG.Go(func() {
+			for request := range pageTasks {
+				job := request.job
+
+				u, err := url.Parse(job.URL)
+				if err != nil {
+					result := Result{Host: job.URL, Error: err}
+					if request.reply != nil {
+						request.reply <- pageOutcome{result: result}
+					} else {
+						results <- result
+					}
+					continue
+				}
+
+				if u.Scheme == "" {
+					u.Scheme = "http"
+				}
+				job.URL = u.String()
+
+				task := browserJob{
+					pageTask:   request,
+					startedAt:  time.Now(),
+					finishScan: scanTimer(job.URL, "SCAN TOTAL"),
+				}
+
+				task.page, err = wa.fetchStage(job)
+				if err != nil {
+					emit(task, nil, err)
+					continue
+				}
+
+				task.queuedAt = time.Now()
+				browserJobs <- task
+			}
+		})
+	}
+
+	if crawlCount != 0 {
+		var crawlWG sync.WaitGroup
+
+		for range fetchWorkers {
+			crawlWG.Go(func() {
+				for host := range hosts {
+					root := NewOnlineJob(host, "", nil, crawlCount, false, redirect)
+					crawlConcurrent(root, pageTasks, results)
+				}
+			})
+		}
+
+		crawlWG.Wait()
+	} else {
+		for host := range hosts {
+			job := NewOnlineJob(host, "", nil, 0, false, redirect)
+			pageTasks <- pageTask{job: job}
+		}
+	}
+
+	close(pageTasks)
+	fetchWG.Wait()
+	close(browserJobs)
+	browserWG.Wait()
 }
 
 // do http request and analyze response

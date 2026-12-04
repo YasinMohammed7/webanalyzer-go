@@ -42,7 +42,7 @@ func init() {
 	flag.IntVar(&workers, "worker", 0, "number of workers (0 = automatic)")
 	flag.StringVar(&host, "host", "", "single host to test")
 	flag.StringVar(&hosts, "hosts", "", "filename with hosts, one host per line.")
-	flag.IntVar(&crawlCount, "crawl", 0, "links to follow from the root page (default 0)")
+	flag.IntVar(&crawlCount, "crawl", 0, "page limit per root, including the root (0 = root only, -1 = until queue is empty)")
 	flag.BoolVar(&searchSubdomain, "search", false, "searches all urls with same base domain (i.e. example.com and sub.example.com)")
 	flag.BoolVar(&silent, "silent", false, "avoid printing header")
 	flag.BoolVar(&redirect, "redirect", true, "follow http redirects")
@@ -103,6 +103,10 @@ func main() {
 			return
 		}
 
+	}
+
+	if crawlCount < -1 {
+		log.Fatal("-crawl must be -1, 0, or a positive page limit")
 	}
 
 	// lookup technologies.json file
@@ -258,25 +262,27 @@ func main() {
 		hosts <- root
 	}
 
-	for i := 0; i < workers; i++ {
+	if browser {
 		wg.Go(func() {
+			wa.ScanHosts(hosts, resultCh, workers, browserWorkers, crawlCount, redirect)
+		})
+	} else {
+		for i := 0; i < workers; i++ {
+			wg.Go(func() {
+				for host := range hosts {
+					job := webanalyze.NewOnlineJob(host, "", nil, crawlCount, false, redirect)
 
-			for host := range hosts {
-				job := webanalyze.NewOnlineJob(host, "", nil, crawlCount, false, redirect)
-
-				if crawlCount > 0 {
-					results := wa.Crawl(job)
-
-					for _, result := range results {
+					if crawlCount != 0 {
+						for _, result := range wa.Crawl(job) {
+							resultCh <- result
+						}
+					} else {
+						result, _ := wa.Process(job)
 						resultCh <- result
 					}
-				} else {
-					result, _ := wa.Process(job)
-					resultCh <- result
 				}
-			}
-
-		})
+			})
+		}
 	}
 
 	if discoverer != nil {
