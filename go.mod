@@ -3,6 +3,7 @@ module github.com/YasinMohammed7/webanalyzer-go
 go 1.26.0
 
 require (
+	code.dny.dev/ssrf v0.3.0
 	github.com/PuerkitoBio/goquery v1.13.0
 	github.com/bobesa/go-domain-util v0.0.0-20250410211237-17ab3b2f4a95
 	github.com/chromedp/cdproto v0.160.1

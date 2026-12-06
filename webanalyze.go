@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"code.dny.dev/ssrf"
 	"github.com/PuerkitoBio/goquery"
 	"github.com/bobesa/go-domain-util/domainutil"
 	"github.com/chromedp/cdproto/cdp"
@@ -28,9 +29,19 @@ import (
 
 const VERSION = "0.3.9"
 
+var publicWeb = ssrf.New()
+
 var (
-	timeout        = 8 * time.Second
-	browserTimeout = 30 * time.Second
+	timeout                 = 8 * time.Second
+	browserTimeout          = 30 * time.Second
+	discoveredHostTransport = &http.Transport{
+		DialContext: (&net.Dialer{
+			Timeout: 2 * time.Second,
+			Control: publicWeb.Safe,
+		}).DialContext,
+		TLSHandshakeTimeout:   2 * time.Second,
+		ResponseHeaderTimeout: 2 * time.Second,
+	}
 )
 
 // Result type encapsulates the result information from a given host
@@ -345,40 +356,56 @@ func (wa *WebAnalyzer) CategoryById(cid int) string {
 	return wa.catDefs[strconv.Itoa(cid)].Name
 }
 
-func fetchHost(urlStr string, client *http.Client, followRedirect bool) (*http.Response, error) {
+func fetchHost(
+	urlStr string,
+	client *http.Client,
+	followRedirect bool,
+) (*http.Response, error) {
+	return fetchHostWithPolicy(urlStr, client, followRedirect, false)
+}
+
+func fetchHostWithPolicy(
+	urlStr string,
+	client *http.Client,
+	followRedirect bool,
+	discovered bool,
+) (*http.Response, error) {
 	if client == nil {
 		client = &http.Client{
-			Timeout: timeout,
-			Transport: &http.Transport{
-				TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-				Proxy:           http.ProxyFromEnvironment,
-			},
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				if !followRedirect {
-
 					return http.ErrUseLastResponse
 				}
-
 				if len(via) >= 10 {
-
 					return errors.New("too many redirects")
-
 				}
-
 				return nil
 			},
 		}
-	}
-	req, err := http.NewRequest("GET", urlStr, nil)
 
+		if discovered {
+			client.Timeout = 3 * time.Second
+			client.Transport = discoveredHostTransport
+		} else {
+			client.Timeout = timeout // Your existing 8-second timeout.
+			client.Transport = &http.Transport{
+				TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+				Proxy:           http.ProxyFromEnvironment,
+			}
+		}
+	}
+
+	req, err := http.NewRequest(http.MethodGet, urlStr, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Add("Accept", "*/*")
 
 	resp, err := client.Do(req)
-
 	if err != nil {
+		if errors.Is(err, ssrf.ErrProhibitedIP) {
+			log.Printf("[BLOCKED IP] URL: %s | Error: %v", urlStr, err)
+		}
 		return nil, err
 	}
 
@@ -561,8 +588,12 @@ func crawlConcurrent(
 		// Reserve room for outstanding results when a page limit is set.
 		if len(queue) > 0 && (root.Crawl < 0 || completed+inFlight < root.Crawl) {
 			submit = pageTasks
+
+			pageJob := NewOnlineJob(queue[0], "", nil, 0, false, root.followRedirect)
+			pageJob.Discovered = root.Discovered
+
 			next = pageTask{
-				job:   NewOnlineJob(queue[0], "", nil, 0, false, root.followRedirect),
+				job:   pageJob,
 				reply: replies,
 			}
 		}
@@ -621,6 +652,8 @@ func crawlWithScanner(job *Job, scanPage func(*Job) (Result, []string)) []Result
 			false,
 			job.followRedirect,
 		)
+
+		pageJob.Discovered = job.Discovered
 
 		result, links := scanPage(pageJob)
 
@@ -1208,7 +1241,7 @@ func (wa *WebAnalyzer) fetchStage(job *Job) (fetchedPage, error) {
 		cookies = job.Cookies
 	} else {
 		finishHeaders := scanTimer(job.URL, "HTTP HEADERS")
-		resp, err := fetchHost(job.URL, wa.client, job.followRedirect)
+		resp, err := fetchHostWithPolicy(job.URL, wa.client, job.followRedirect, job.Discovered)
 		finishHeaders(err)
 
 		if err != nil {
@@ -1828,11 +1861,10 @@ func (wa *WebAnalyzer) detectPage(job *Job, appDefs AppsDefinition, page fetched
 // ScanHosts processes hosts without crawling. The caller closes hosts and
 // keeps reading results until ScanHosts returns. Both worker counts must be positive.
 func (wa *WebAnalyzer) ScanHosts(
-	hosts <-chan string,
+	hostJobs <-chan *Job,
 	results chan<- Result,
 	fetchWorkers, browserWorkers int,
 	crawlCount int,
-	redirect bool,
 ) {
 
 	// Allow one waiting page per browser worker as a starting point.
@@ -1923,17 +1955,15 @@ func (wa *WebAnalyzer) ScanHosts(
 
 		for range fetchWorkers {
 			crawlWG.Go(func() {
-				for host := range hosts {
-					root := NewOnlineJob(host, "", nil, crawlCount, false, redirect)
-					crawlConcurrent(root, pageTasks, results)
+				for job := range hostJobs {
+					crawlConcurrent(job, pageTasks, results)
 				}
 			})
 		}
 
 		crawlWG.Wait()
 	} else {
-		for host := range hosts {
-			job := NewOnlineJob(host, "", nil, 0, false, redirect)
+		for job := range hostJobs {
 			pageTasks <- pageTask{job: job}
 		}
 	}

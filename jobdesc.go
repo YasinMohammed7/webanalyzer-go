@@ -21,6 +21,7 @@ type Job struct {
 	SearchSubdomain  bool
 	forceNotDownload bool
 	followRedirect   bool
+	Discovered       bool
 }
 
 // NewOfflineJob constructs a job out of the constituents of a

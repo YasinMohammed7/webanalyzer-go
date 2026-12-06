@@ -212,6 +212,7 @@ func main() {
 	start := time.Now()
 
 	technologyCount := make(map[string]int)
+	finalUrlCount := make(map[string]int)
 
 	collectorWG.Go(func() {
 		for result := range resultCh {
@@ -228,6 +229,8 @@ func main() {
 			for name := range seen {
 				technologyCount[name]++
 			}
+
+			finalUrlCount[result.FinalURL]++
 		}
 	})
 
@@ -256,23 +259,21 @@ func main() {
 		log.Fatal(err)
 	}
 
-	hosts := make(chan string, len(roots))
+	hostJobs := make(chan *webanalyze.Job, len(roots))
 
 	for _, root := range roots {
-		hosts <- root
+		hostJobs <- webanalyze.NewOnlineJob(root, "", nil, crawlCount, false, redirect)
 	}
 
 	if browser {
 		wg.Go(func() {
-			wa.ScanHosts(hosts, resultCh, workers, browserWorkers, crawlCount, redirect)
+			wa.ScanHosts(hostJobs, resultCh, workers, browserWorkers, crawlCount)
 		})
 	} else {
-		for i := 0; i < workers; i++ {
+		for range workers {
 			wg.Go(func() {
-				for host := range hosts {
-					job := webanalyze.NewOnlineJob(host, "", nil, crawlCount, false, redirect)
-
-					if crawlCount != 0 {
+				for job := range hostJobs {
+					if job.Crawl != 0 {
 						for _, result := range wa.Crawl(job) {
 							resultCh <- result
 						}
@@ -285,44 +286,53 @@ func main() {
 		}
 	}
 
-	if discoverer != nil {
+	var discovered []string
+
+	if discoverer != nil && len(roots) == 1 {
+		root := roots[0]
+		started := time.Now()
+
+		names, err := discoverer.Discover(context.Background(), root)
+		log.Printf("[SUBDOMAIN DISCOVERY] Root: %s | Found: %d | Time: %s",
+			root, len(names), time.Since(started).Round(time.Millisecond))
+
+		if err != nil {
+			log.Printf("subdomain discovery for %s: %v", root, err)
+		}
+
+		discovered = names
+	} else if discoverer != nil {
 		ctx, cancel := context.WithCancel(context.Background())
 		reader, writer := io.Pipe()
 
 		var discoverWG sync.WaitGroup
-
 		discoverWG.Go(func() {
 			err := discoverer.DiscoverMany(ctx, roots, writer)
 			writer.CloseWithError(err)
 		})
 
 		scanner := bufio.NewScanner(reader)
-
 		for scanner.Scan() {
-			name := strings.ToLower(strings.TrimSpace(scanner.Text()))
-			name = strings.TrimSuffix(name, ".")
-
-			if name == "" || strings.Contains(name, "*") {
-				continue
-			}
-			if _, exists := seen[name]; exists {
-				continue
-			}
-
-			seen[name] = struct{}{}
-			hosts <- name
+			discovered = append(discovered, scanner.Text())
 		}
 
-		cancel()
+		scanErr := scanner.Err()
 		reader.Close()
+		cancel()
 		discoverWG.Wait()
 
-		if err := scanner.Err(); err != nil {
-			log.Printf("subdomain discovery: %v", err)
+		if scanErr != nil {
+			log.Printf("subdomain discovery: %v", scanErr)
 		}
 	}
 
-	close(hosts)
+	for _, name := range webanalyze.PrioritizeDiscovered(discovered, seen) {
+		job := webanalyze.NewOnlineJob(name, "", nil, crawlCount, false, redirect)
+		job.Discovered = true
+		hostJobs <- job
+	}
+
+	close(hostJobs)
 	wg.Wait()
 	close(resultCh)
 	collectorWG.Wait()
@@ -342,9 +352,14 @@ func main() {
 	fmt.Fprintf(logFile, "Date: %s\n\n", time.Now().Format("2006-01-02 15:04:05"))
 	fmt.Fprintf(logFile, "Total execution time: %s\n\n", elapsed)
 	fmt.Fprintf(logFile, "Total unique technologies: %d\n", len(technologyCount))
+	fmt.Fprintf(logFile, "Total unique final URLs: %d\n", len(finalUrlCount))
 
 	for name, count := range technologyCount {
 		fmt.Fprintf(logFile, "%s: %d\n", name, count)
+	}
+
+	for url, count := range finalUrlCount {
+		fmt.Fprintf(logFile, "%s: %d\n", url, count)
 	}
 
 	fmt.Fprintln(logFile, strings.Repeat("-", 50))
