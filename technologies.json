@@ -13637,7 +13637,7 @@
    10
   ],
   "scriptSrc": [
-   "cdn.getblueshift.com/"
+   "cdn\\.getblueshift\\.com/"
   ],
   "website": "https://blueshift.com",
   "icon": "Blueshift.svg"
@@ -19045,6 +19045,20 @@
   "website": "https://www.carts.guru",
   "icon": "Carts Guru.png"
  },
+ "Cartsome": {
+  "description": "Cartsome is a software-as-a-service ecommerce platform for running online shops.",
+  "saas": true,
+  "cats": [
+   6
+  ],
+  "meta": {
+   "generator": [
+    "^Cartsome$"
+   ]
+  },
+  "website": "https://cartsome.com",
+  "icon": "Cartsome.svg"
+ },
  "Cartum": {
   "description": "Cartum is a platform offering essential tools for launching and managing online stores.",
   "saas": true,
@@ -24052,7 +24066,7 @@
    "chec/commerce\\.js"
   ],
   "url": [
-   "\\.spaces.chec\\.io"
+   "\\.spaces\\.chec\\.io"
   ],
   "website": "https://www.commercejs.com",
   "icon": "commercejs.svg"
@@ -31740,6 +31754,37 @@
   "website": "https://www.dropbox.com",
   "icon": "Dropbox.svg"
  },
+ "Dropify": {
+  "description": "Dropify is a hosted ecommerce platform for cash-on-delivery stores, mainly in North Africa and the Middle East.",
+  "saas": true,
+  "pricing": [
+   "low",
+   "payg",
+   "recurring"
+  ],
+  "cats": [
+   6
+  ],
+  "js": {
+   "Dropify.store": ""
+  },
+  "headers": {
+   "X-Powered-By": "^Dropify$"
+  },
+  "implies": [
+   "Next.js"
+  ],
+  "meta": {
+   "generator": [
+    "^Dropify$"
+   ]
+  },
+  "scriptSrc": [
+   "[/.]static-content-dropify\\.com/"
+  ],
+  "website": "https://dropify.shop",
+  "icon": "Dropify.svg"
+ },
  "Droplabs": {
   "description": "Droplabs is a Poland-based ticketing system, reservation system, and channel management tool designed to manage bookings and distribution across multiple sales channels.",
   "saas": true,
@@ -37140,6 +37185,27 @@
   "website": "https://www.faire.com",
   "icon": "Faire.svg"
  },
+ "FalakCart": {
+  "description": "FalakCart is an ecommerce platform for creating and hosting online stores, primarily serving merchants in Saudi Arabia and the Gulf region.",
+  "saas": true,
+  "cats": [
+   6
+  ],
+  "cookies": {
+   "falakcart-session": ""
+  },
+  "dom": [
+   "falak-maintenance-alert",
+   "[data-falak-part]"
+  ],
+  "meta": {
+   "generator": [
+    "^FalakCart$"
+   ]
+  },
+  "website": "https://falakcart.com",
+  "icon": "FalakCart.svg"
+ },
  "FalguniThemes Nisarg": {
   "description": "FalguniThemes Nisarg is a new fully responsive and translation ready WordPress theme.",
   "pricing": [
@@ -41819,7 +41885,7 @@
    "x-frc-client\",\"js-(\\d+(\\.\\d+)+)\\;version:\\1"
   ],
   "xhr": [
-   "api.friendlycaptcha.com"
+   "(?:^|\\.)api\\.friendlycaptcha\\.com$"
   ],
   "website": "https://friendlycaptcha.com",
   "icon": "FriendlyCaptcha.svg"
@@ -46215,7 +46281,7 @@
   ],
   "scriptSrc": [
    "googletagservices\\.com/tag/js/gpt\\.js",
-   "securepubads\\.g\\.doubleclick.net/tag/js/gpt\\.js",
+   "securepubads\\.g\\.doubleclick\\.net/tag/js/gpt\\.js",
    "pagead2\\.googlesyndication\\.com/tag/js/gpt\\.js"
   ],
   "website": "https://developers.google.com/publisher-tag/guides/get-started",
@@ -50034,6 +50100,9 @@
   "cats": [
    6
   ],
+  "cookies": {
+   "HOROSHOP_PHPSESSID": ""
+  },
   "js": {
    "Horoshop.Widgets": "",
    "horoshopReCaptcha": "",
@@ -64117,17 +64186,19 @@
   "cookies": {
    "maho_session": ""
   },
+  "js": {
+   "mahoFetch": "",
+   "mahoOnReady": ""
+  },
+  "dom": {
+   "script[data-maho-script], script[data-maho-nodefer]": {}
+  },
   "implies": [
-   "MySQL",
    "PHP"
   ],
   "scriptSrc": [
-   "js/maho-autocomplete\\.js",
-   "js/maho-captcha\\.js",
-   "js/maho-dialog\\.js",
-   "js/maho-load-on-intent\\.js",
-   "js/maho-passkey-tools\\.js",
-   "js/maho-tree\\.js"
+   "/mahominify/",
+   "/js/maho-(?:autocomplete|captcha|dialog|load-on-intent|passkey-tools|social-login|tree)[.-]"
   ],
   "website": "https://mahocommerce.com",
   "icon": "Maho.svg"
@@ -65371,7 +65442,7 @@
    "Node.js"
   ],
   "scripts": [
-   "\\.marko(\\.js)?"
+   "\\.marko\\b"
   ],
   "website": "https://markojs.com",
   "icon": "Marko.svg"
@@ -74052,15 +74123,15 @@
    "odoo.session_info": ""
   },
   "dom": [
-   "link[href*='/web/css/web.assets_common/'], link[href*='/web/css/website.assets_frontend/']"
+   "link[href*='/web/css/web.assets_common/'], link[href*='/web/css/website.assets_frontend/']",
+   "link[href*='/web/assets/'][href*='/web.assets_frontend']"
   ],
   "html": [
    "\u003clink[^\u003e]* href=[^\u003e]+/web/css/(?:web\\.assets_common/|website\\.assets_frontend/)\\;confidence:25"
   ],
   "implies": [
    "Python",
-   "PostgreSQL",
-   "Less"
+   "PostgreSQL"
   ],
   "meta": {
    "generator": [
@@ -74068,9 +74139,25 @@
    ]
   },
   "scriptSrc": [
-   "/web/js/(?:web\\.assets_common/|website\\.assets_frontend/)\\;confidence:25"
+   "/web/js/(?:web\\.assets_common/|website\\.assets_frontend/)\\;confidence:25",
+   "/web/(?:assets|content)/(?:[\\w-]+/){1,3}web\\.assets_frontend\\;confidence:25"
   ],
   "website": "https://odoo.com",
+  "icon": "Odoo.svg"
+ },
+ "Odoo eCommerce": {
+  "description": "Odoo eCommerce is the online store module of the Odoo business management software.",
+  "oss": true,
+  "cats": [
+   6
+  ],
+  "dom": [
+   ".o_wsale_my_cart, .oe_website_sale, .o_wsale_products_page"
+  ],
+  "implies": [
+   "Odoo"
+  ],
+  "website": "https://www.odoo.com/app/ecommerce",
   "icon": "Odoo.svg"
  },
  "Offerista": {
@@ -76010,7 +76097,7 @@
    ]
   },
   "scriptSrc": [
-   "\\.episerver.net/"
+   "\\.episerver\\.net/"
   ],
   "website": "https://www.optimizely.com/products/content/",
   "icon": "Optimizely.svg"
@@ -77296,7 +77383,7 @@
    "\u003c\\/div\u003e\\s*\u003c!-- outerContainer --\u003e\\s*\u003cdiv\\s*id=\"printContainer\"\u003e\u003c\\/div\u003e"
   ],
   "url": [
-   "/web/viewer\\.html?file=[^\u0026]\\.pdf"
+   "/web/viewer\\.html\\?file=[^\u0026]*\\.pdf"
   ],
   "website": "https://mozilla.github.io/pdf.js/",
   "icon": "PDF.js.svg"
@@ -85676,7 +85763,11 @@
    87
   ],
   "dom": {
-   "link[href*='/wp-content/plugins/advanced-gutenberg/assets/css/blocks.css?ver=([\\d\\.]+))?\\;version:\\1']": {}
+   "link[href*='/wp-content/plugins/advanced-gutenberg/']": {
+    "attributes": {
+     "href": "/wp-content/plugins/advanced-gutenberg/(?:.+\\?ver=([\\d.]+))?\\;version:\\1"
+    }
+   }
   },
   "html": [
    "\u003cdiv[^\u003e]+class=[\"']wp-block-advgb-*"
@@ -88945,7 +89036,7 @@
    "style[id*='react-tooltip-core-styles']": {}
   },
   "html": [
-   "\u003c[^\u003e]+data-react"
+   "\u003c[^\u003c\u003e]+data-react"
   ],
   "meta": {
    "description": [
@@ -95578,7 +95669,7 @@
    52
   ],
   "scriptSrc": [
-   "webchat.scheduleengine.net"
+   "webchat\\.scheduleengine\\.net"
   ],
   "website": "https://www.scheduleengine.com/",
   "icon": "Schedule Engine.svg"
@@ -95744,7 +95835,7 @@
    "\u003c[^\u003e]+id=\"HSScorpion"
   ],
   "scriptSrc": [
-   "cdn.cxc.scorpion.direct"
+   "cdn\\.cxc\\.scorpion\\.direct"
   ],
   "website": "https://www.scorpion.co/",
   "icon": "Scorpion.svg"
@@ -103185,7 +103276,7 @@
    "d1fc8wv8zag5ca\\.cloudfront\\.net/.+/sp\\.js",
    "cdn\\.jsdelivr\\.net/gh/snowplow/sp-js-assets@(?:.+)/sp\\.js",
    "cdnjs\\.cloudflare\\.com/ajax/libs/snowplow/(?:.+)/sp.*\\.js",
-   "unpkg.com/@snowplow/javascript-tracker@(?:.+)/dist/sp.*\\.js",
+   "unpkg\\.com/@snowplow/javascript-tracker@(?:.+)/dist/sp.*\\.js",
    "cdn\\.jsdelivr\\.net/npm/@snowplow/javascript-tracker@(?:.+)/dist/sp\\.js"
   ],
   "website": "https://snowplowanalytics.com",
@@ -108017,7 +108108,7 @@
   ],
   "scripts": [
    "\\.supabase\\.co/",
-   "cdn\\.jsdelivr.net/npm/@supabase",
+   "cdn\\.jsdelivr\\.net/npm/@supabase",
    "unpkg\\.com/@supabase"
   ],
   "website": "https://supabase.com",
@@ -113654,7 +113745,7 @@
    "Tinybird": ""
   },
   "scriptSrc": [
-   "\\.tinybird.co/js/index\\.js"
+   "\\.tinybird\\.co/js/index\\.js"
   ],
   "website": "https://www.tinybird.co/",
   "icon": "Tinybird.svg"
@@ -116606,7 +116697,7 @@
    ]
   },
   "url": [
-   "/admin/login\\.php?referer=http%3A%2F%2F"
+   "/admin/login\\.php\\?referer=https?%3A%2F%2F"
   ],
   "website": "https://typecho.org/",
   "icon": "typecho.svg"
