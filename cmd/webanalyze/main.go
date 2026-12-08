@@ -312,8 +312,20 @@ func main() {
 		})
 
 		scanner := bufio.NewScanner(reader)
+
 		for scanner.Scan() {
-			discovered = append(discovered, scanner.Text())
+			name := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(scanner.Text())), ".")
+			if name == "" || strings.Contains(name, "*") {
+				continue
+			}
+			if _, exists := seen[name]; exists {
+				continue
+			}
+			seen[name] = struct{}{}
+
+			job := webanalyze.NewOnlineJob(name, "", nil, crawlCount, false, redirect)
+			job.Discovered = true
+			hostJobs <- job
 		}
 
 		scanErr := scanner.Err()
@@ -352,7 +364,7 @@ func main() {
 	fmt.Fprintf(logFile, "Date: %s\n\n", time.Now().Format("2006-01-02 15:04:05"))
 	fmt.Fprintf(logFile, "Total execution time: %s\n\n", elapsed)
 	fmt.Fprintf(logFile, "Total unique technologies: %d\n", len(technologyCount))
-	fmt.Fprintf(logFile, "Total unique final URLs: %d\n", len(finalUrlCount))
+	fmt.Fprintf(logFile, "Total unique final URLs: %d\n\n", len(finalUrlCount))
 
 	for name, count := range technologyCount {
 		fmt.Fprintf(logFile, "%s: %d\n", name, count)
