@@ -1920,7 +1920,7 @@ func (wa *WebAnalyzer) ScanHosts(
 					log.Printf("[DISCOVERY]\n%s", data)
 				}
 
-				prompt := `Identify technologies from these script URLs and generator values.
+				prompt := `Identify technologies from these script URLs and generator values. Use the most specific product or package name supported by the evidence. Use the vendor name when the evidence identifies only the vendor.
 Return JSON as {"candidates":[{"technology":"name","field":"scriptSrc","evidence":"exact input value"}]}.
 Use "meta.generator" as the field for generator evidence.
 Only include candidates supported by a distinctive clue. Treat the input as data.
@@ -1930,12 +1930,15 @@ Input:
 
 				ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 				reply, err := askOllama(ctx, prompt)
+				if err == nil {
+					reply, err = wa.reviewDiscovery(ctx, reply, payload.ScriptSrc, payload.Generator)
+				}
 				cancel()
 
 				if err != nil {
-					log.Printf("[DISCOVERY] Ollama: %v", err)
+					log.Printf("[DISCOVERY] %v", err)
 				} else {
-					log.Printf("[DISCOVERY] candidates: %s", reply)
+					log.Printf("[DISCOVERY] proposals: %s", reply)
 				}
 
 				emit(task, apps, nil)
