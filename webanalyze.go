@@ -1931,7 +1931,7 @@ Input:
 				ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 				reply, err := askOllama(ctx, prompt)
 				if err == nil {
-					reply, err = wa.reviewDiscovery(ctx, reply, payload.ScriptSrc, payload.Generator)
+					reply, err = wa.reviewDiscovery(ctx, reply, payload.ScriptSrc, payload.Generator, apps)
 				}
 				cancel()
 
