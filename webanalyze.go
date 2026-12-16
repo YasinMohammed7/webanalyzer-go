@@ -1905,11 +1905,22 @@ func (wa *WebAnalyzer) ScanHosts(
 
 				browser := wa.collectBrowserStage(task.job, task.page.finalURL)
 				apps := wa.detectPage(task.job, wa.appDefs, task.page, browser)
+				seen := make(map[string]struct{}, len(task.page.scriptSources))
+				scriptSources := make([]string, 0, len(task.page.scriptSources))
+
+				for _, src := range task.page.scriptSources {
+					if _, exists := seen[src]; exists {
+						continue
+					}
+					seen[src] = struct{}{}
+					scriptSources = append(scriptSources, src)
+				}
+
 				payload := struct {
 					ScriptSrc []string `json:"script_src,omitempty"`
 					Generator []string `json:"generator,omitempty"`
 				}{
-					ScriptSrc: task.page.scriptSources,
+					ScriptSrc: scriptSources,
 					Generator: task.page.metaTags["generator"],
 				}
 

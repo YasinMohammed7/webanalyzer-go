@@ -108,6 +108,7 @@ func (wa *WebAnalyzer) reviewDiscovery(
 	type proposal struct {
 		discoveryCandidate
 		Action string `json:"action"`
+		Source string `json:"source,omitempty"`
 	}
 
 	type nameReview struct {
@@ -152,7 +153,7 @@ func (wa *WebAnalyzer) reviewDiscovery(
 		if app != nil {
 			if !discoveryEvidenceCovered(candidate, app) {
 				candidate.Technology = canonicalName
-				output.Candidates = append(output.Candidates, proposal{candidate, "add_fingerprint"})
+				output.Candidates = append(output.Candidates, proposal{discoveryCandidate: candidate, Action: "add_fingerprint"})
 			}
 			continue
 		}
@@ -179,7 +180,7 @@ func (wa *WebAnalyzer) reviewDiscovery(
 		}
 
 		if len(matches) == 0 {
-			output.Candidates = append(output.Candidates, proposal{candidate, "needs_review"})
+			output.Candidates = append(output.Candidates, proposal{discoveryCandidate: candidate, Action: "needs_review"})
 			continue
 		}
 
@@ -241,18 +242,54 @@ Input:
 
 			switch {
 			case !decided || (name != "" && !slices.Contains(review.Matches, name)):
-				output.Candidates = append(output.Candidates, proposal{candidate, "needs_review"})
+				output.Candidates = append(output.Candidates, proposal{discoveryCandidate: candidate, Action: "needs_review"})
 			case name == "":
-				output.Candidates = append(output.Candidates, proposal{candidate, "needs_review"})
+				output.Candidates = append(output.Candidates, proposal{discoveryCandidate: candidate, Action: "needs_review"})
 			default:
 				app := wa.appDefs[name]
 				if !discoveryEvidenceCovered(candidate, &app) {
 					candidate.Technology = name
-					output.Candidates = append(output.Candidates, proposal{candidate, "add_fingerprint"})
+					output.Candidates = append(output.Candidates, proposal{discoveryCandidate: candidate, Action: "add_fingerprint"})
 				}
 			}
 		}
 	}
+
+	candidates := make([]discoveryCandidate, len(output.Candidates))
+	for i, item := range output.Candidates {
+		candidates[i] = item.discoveryCandidate
+	}
+
+	decisions := researchDiscoveryScripts(ctx, candidates)
+	reviewed := output.Candidates[:0]
+
+	for i, item := range output.Candidates {
+		if item.Field != "scriptSrc" {
+			reviewed = append(reviewed, item)
+			continue
+		}
+
+		item.Action = "needs_review"
+
+		if decision, ok := decisions[i]; ok {
+			canonicalName, app := wa.lookupDiscoveryTechnology(decision.Technology)
+			item.Technology = canonicalName
+			item.Source = decision.Source
+
+			switch {
+			case app == nil:
+				item.Action = "unknown_technology"
+			case discoveryEvidenceCovered(item.discoveryCandidate, app):
+				continue
+			default:
+				item.Action = "add_fingerprint"
+			}
+		}
+
+		reviewed = append(reviewed, item)
+	}
+
+	output.Candidates = reviewed
 
 	data, err := json.MarshalIndent(output, "", "  ")
 	if err != nil {
