@@ -20974,6 +20974,20 @@
   "website": "https://www.cisco.com",
   "icon": "Cisco.svg"
  },
+ "Cisco Intersight": {
+  "description": "Cisco Intersight is a cloud-based infrastructure management platform.",
+  "saas": true,
+  "cats": [
+   19
+  ],
+  "dns": {
+   "TXT": [
+    "^intersight=[0-9a-f]{64}$"
+   ]
+  },
+  "website": "https://intersight.com",
+  "icon": "Cisco.svg"
+ },
  "Citizen Space": {
   "description": "Citizen Space is an engagement platform by Delib that enhances democratic processes globally.",
   "saas": true,
@@ -29197,6 +29211,19 @@
   ],
   "website": "https://www.delivra.com",
   "icon": "Delivra.svg"
+ },
+ "Dell Technologies": {
+  "description": "Dell Technologies provides a domain verification service for its business customers.",
+  "cats": [
+   19
+  ],
+  "dns": {
+   "TXT": [
+    "^dell-technologies-domain-verification=[a-z0-9.-]+_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}_[0-9]+$"
+   ]
+  },
+  "website": "https://www.dell.com",
+  "icon": "Dell.svg"
  },
  "Delm": {
   "description": "Delm is a customisable and multilingual delivery date estimation app for Shopify, providing shipping information.",
@@ -43475,6 +43502,33 @@
   "website": "https://www.genexus.com/",
   "icon": "GeneXus.svg"
  },
+ "General Translation": {
+  "description": "General Translation is an internationalization platform with open-source i18n libraries for React, Next.js and Vue and an AI translation service.",
+  "oss": true,
+  "saas": true,
+  "pricing": [
+   "freemium",
+   "recurring"
+  ],
+  "cats": [
+   59,
+   89
+  ],
+  "cookies": {
+   "generaltranslation.enable-i18n": "",
+   "generaltranslation.locale": "",
+   "generaltranslation.locale-routing-enabled": "",
+   "generaltranslation.referrer-locale": ""
+  },
+  "js": {
+   "__generaltranslation": ""
+  },
+  "headers": {
+   "x-generaltranslation-locale": ""
+  },
+  "website": "https://generaltranslation.com",
+  "icon": "GeneralTranslation.svg"
+ },
  "GenerateBlocks": {
   "description": "GenerateBlocks is a WordPress plugin that has the trappings of a page builder.",
   "pricing": [
@@ -56927,6 +56981,27 @@
   "website": "https://keybase.io/",
   "icon": "Keybase.svg"
  },
+ "Keycloak": {
+  "description": "Keycloak is an open-source identity and access management server that provides single sign-on over OpenID Connect and SAML.",
+  "oss": true,
+  "cats": [
+   69
+  ],
+  "cpe": "cpe:2.3:a:redhat:keycloak:*:*:*:*:*:*:*:*",
+  "cookies": {
+   "KC_AUTH_SESSION_HASH": "",
+   "KC_RESTART": ""
+  },
+  "dom": [
+   "form#kc-form-login",
+   "link[href*='/common/keycloak/']"
+  ],
+  "scriptSrc": [
+   "/resources/[a-z0-9]+/(?:account|admin|login)/keycloak(?:\\.v\\d)?/"
+  ],
+  "website": "https://www.keycloak.org",
+  "icon": "Keycloak.svg"
+ },
  "Keymailer": {
   "description": "Keymailer is a game influencer marketing platform that integrates creators, software, and services into one portal.",
   "saas": true,
@@ -60155,6 +60230,23 @@
   ],
   "website": "https://www.legalmonster.com",
   "icon": "Legal Monster.svg"
+ },
+ "Lemmy": {
+  "description": "Lemmy is a free, open-source link aggregator and discussion platform that federates with other servers over ActivityPub.",
+  "oss": true,
+  "cats": [
+   2
+  ],
+  "cpe": "cpe:2.3:a:join-lemmy:lemmy:*:*:*:*:*:*:*:*",
+  "js": {
+   "isoData.lemmy_external_host": "",
+   "isoData.site_res.version": "^([\\d.]+)\\;version:\\1"
+  },
+  "dom": [
+   "a.nav-link[href='https://join-lemmy.org/donate']"
+  ],
+  "website": "https://join-lemmy.org",
+  "icon": "Lemmy.svg"
  },
  "Lemon Squeezy": {
   "description": "Lemon Squeezy is a platform designed for SaaS businesses, providing functionalities such as payment processing, subscription management, global tax compliance, fraud prevention, multi-currency support, failed payment recovery, and integration with PayPal, with the aim of facilitating the operational management of software businesses.",
@@ -66985,6 +67077,26 @@
   ],
   "website": "https://www.metaslider.com",
   "icon": "MetaSlider.svg"
+ },
+ "Metabase": {
+  "description": "Metabase is an open-source business intelligence tool for querying databases and building dashboards.",
+  "oss": true,
+  "cats": [
+   10
+  ],
+  "cpe": "cpe:2.3:a:metabase:metabase:*:*:*:*:*:*:*:*",
+  "cookies": {
+   "metabase.DEVICE": ""
+  },
+  "js": {
+   "MetabaseBootstrap": "",
+   "MetabaseBootstrap.version.tag": "^v([\\d.]+)$\\;version:\\1"
+  },
+  "dom": [
+   "script#_metabaseBootstrap"
+  ],
+  "website": "https://www.metabase.com",
+  "icon": "Metabase.svg"
  },
  "Meteor": {
   "description": "Meteor is a JavaScript-based platform used for developing web and mobile applications with a unified language across all layers of the application stack.",
@@ -74152,7 +74264,7 @@
    6
   ],
   "dom": [
-   ".o_wsale_my_cart, .oe_website_sale, .o_wsale_products_page"
+   "a[href*='/shop/cart'] .my_cart_quantity"
   ],
   "implies": [
    "Odoo"
@@ -84498,6 +84610,22 @@
   ],
   "website": "https://www.privasee.io",
   "icon": "Privasee.svg"
+ },
+ "PrivateBin": {
+  "description": "PrivateBin is a free, open-source pastebin in which the server has zero knowledge of the pasted data, which is encrypted and decrypted in the browser.",
+  "oss": true,
+  "cats": [
+   19
+  ],
+  "cpe": "cpe:2.3:a:privatebin:privatebin:*:*:*:*:*:*:*:*",
+  "dom": [
+   "a[href*='github.com/PrivateBin/PrivateBin']"
+  ],
+  "scriptSrc": [
+   "js/privatebin\\.js\\?([\\d.]+)\\;version:\\1"
+  ],
+  "website": "https://privatebin.info",
+  "icon": "PrivateBin.svg"
  },
  "Prive": {
   "description": "Prive is a subscription service that enables users to register for multiple services.",
@@ -96031,6 +96159,23 @@
   },
   "website": "https://www.seamlesscms.com",
   "icon": "SeamlessCMS.png"
+ },
+ "SearXNG": {
+  "description": "SearXNG is a free, open-source metasearch engine that aggregates results from other search services without tracking its users.",
+  "oss": true,
+  "cats": [
+   29
+  ],
+  "meta": {
+   "generator": [
+    "^searxng/([\\d.]+)\\;version:\\1"
+   ]
+  },
+  "scriptSrc": [
+   "/static/themes/[\\w-]+/sxng-core\\.min\\.js"
+  ],
+  "website": "https://docs.searxng.org",
+  "icon": "SearXNG.svg"
  },
  "Search Magic": {
   "description": "Search Magic is an ecommerce website search solution designed to improve product discovery and enhance user experience through advanced search capabilities.",
@@ -126689,18 +126834,13 @@
   },
   "dom": [
    "div[class*='wp-block-group'] \u003e div[class*='wp-block-']",
-   "link[rel=stylesheet][href*='/wp-content/']",
-   "link[rel=stylesheet][href*='/wp-includes/']",
-   "link[href*='.wp.com']"
+   "link[rel~=stylesheet][href*='/wp-content/'] ~ link[rel~=stylesheet][href*='/wp-includes/']",
+   "link[rel~=stylesheet][href*='/wp-includes/'] ~ link[rel~=stylesheet][href*='/wp-content/']"
   ],
   "headers": {
    "X-Pingback": "/xmlrpc\\.php$",
    "link": "rel=\"https://api\\.w\\.org/\""
   },
-  "html": [
-   "\u003clink rel=[\"']stylesheet[\"'] [^\u003e]+/wp-(?:content|includes)/",
-   "\u003clink[^\u003e]+s\\d+\\.wp\\.com"
-  ],
   "implies": [
    "PHP",
    "MySQL"
@@ -126714,9 +126854,8 @@
    ]
   },
   "scriptSrc": [
-   "/wp-(?:content|includes)/",
-   "wp-embed\\.min\\.js",
-   "wp-static\\.assets\\.sh/"
+   "^(?:[^?#]*/)?wp-embed\\.min\\.js(?:[?#]|$)",
+   "^(?:https?:)?//wp-static\\.assets\\.sh(?::[0-9]+)?/"
   ],
   "website": "https://wordpress.org",
   "icon": "WordPress.svg"
@@ -127162,6 +127301,20 @@
   },
   "website": "https://www.wowza.com/video/player",
   "icon": "wowza.svg"
+ },
+ "Wrike": {
+  "description": "Wrike is a cloud-based project management and collaboration platform.",
+  "saas": true,
+  "cats": [
+   19
+  ],
+  "dns": {
+   "TXT": [
+    "^wrike-verification=(?:[a-zA-Z0-9+/]{4})+(?:[a-zA-Z0-9+/]{2}==|[a-zA-Z0-9+/]{3}=)?$"
+   ]
+  },
+  "website": "https://www.wrike.com",
+  "icon": "Wrike.png"
  },
  "Wt": {
   "description": "Wt is a C++ library for developing web applications.",
