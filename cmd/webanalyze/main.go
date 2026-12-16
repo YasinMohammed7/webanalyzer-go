@@ -439,6 +439,7 @@ func printHeader() {
 	printOption("search subdomains", searchSubdomain)
 	printOption("follow redirects", redirect)
 	printOption("browser", browser)
+	printOption("browser workers", browserWorkers)
 	fmt.Printf("\n")
 }
 
